@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>ミニマム・ポーカー</title>
+    <style>
+        :root {
+            --bg: #1a2a1a;
+            --field: #27ae60;
+            --p-color: #3498db;
+            --c-color: #e74c3c;
+            --accent: #f1c40f;
+        }
+        body { background: var(--bg); color: white; font-family: sans-serif; margin: 0; overflow: hidden; }
+        
+        .screen { display: none; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
+        .screen.active { display: flex; }
+
+        .card-slot { perspective: 1000px; width: 80px; height: 110px; position: relative; }
+        .card { 
+            width: 100%; height: 100%; position: absolute; 
+            transform-style: preserve-3d; 
+            transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .card.flipped { transform: rotateY(180deg); }
+        
+        @keyframes deal {
+            from { transform: translateY(-200px) rotate(10deg); opacity: 0; }
+            to { transform: translateY(0) rotate(0); opacity: 1; }
+        }
+        .animate-deal { animation: deal 0.5s ease-out forwards; }
+
+        .card-face {
+            position: absolute; width: 100%; height: 100%; backface-visibility: hidden;
+            border-radius: 10px; display: flex; flex-direction: column; align-items: center; 
+            justify-content: center; font-weight: bold; font-size: 1.4rem; border: 1px solid #ccc;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.3);
+        }
+        .front { background: white; color: black; transform: rotateY(0deg); }
+        .back { background: #c0392b; transform: rotateY(180deg); border: 2px solid white; }
+        .red { color: #e74c3c; }
+
+        .board { background: var(--field); border: 8px solid #3e2723; border-radius: 20px; padding: 30px; width: 600px; position: relative; }
+        .hand { display: flex; justify-content: center; gap: 20px; margin: 15px 0; min-height: 115px; }
+        
+        .yaku { 
+            position: absolute; left: 50%; transform: translateX(-50%);
+            padding: 5px 20px; border-radius: 20px; font-size: 1.5rem; font-weight: bold;
+            z-index: 100; border: 2px solid white; display: none;
+        }
+        #cpu-yaku { top: 10px; background: var(--c-color); }
+        #player-yaku { bottom: 10px; background: var(--p-color); }
+
+        .stats { display: flex; justify-content: space-between; width: 640px; margin-bottom: 10px; font-size: 1.2rem; }
+        button { padding: 12px 24px; font-size: 1.1rem; cursor: pointer; border-radius: 8px; border: none; background: #eee; font-weight: bold; }
+        .primary { background: var(--p-color); color: white; }
+        button:disabled { opacity: 0.4; }
+
+        #message { height: 2em; margin: 10px; font-size: 1.3rem; color: var(--accent); font-weight: bold; }
+
+        .result-box { background: rgba(0,0,0,0.8); padding: 40px; border-radius: 20px; border: 4px solid var(--accent); text-align: center; }
+        .result-winner { font-size: 3rem; margin: 20px 0; color: var(--accent); text-shadow: 0 0 20px var(--accent); }
+    </style>
+</head>
+<body>
+
+    <div id="sc-title" class="screen active">
+        <h1 style="font-size: 3.5rem; color: var(--accent);">ミニマム・ポーカー</h1>
+        <div style="display:flex; gap:20px;">
+            <button class="primary" onclick="toGame()">プレイ</button>
+            <button onclick="toggleRules(true)">ルール説明</button>
+        </div>
+    </div>
+
+    <div id="sc-rules" class="screen">
+        <div style="background:rgba(255,255,255,0.1); padding:30px; border-radius:15px; max-width:500px;">
+            <h2>ルール説明</h2>
+            <p>・山札B(20枚)から手札2枚、山札Aから共通札1枚。</p>
+            <p>・<b>ドロー</b>: 交換1枚につき相手に1pt譲渡。</p>
+            <p>・<b>セット</b>: 伏せて準備。両者セット後に同時オープン。</p>
+            <p>・<b>勝利</b>: 役で勝てば場にある5枚を総取り。</p>
+            <button onclick="toggleRules(false)">戻る</button>
+        </div>
+    </div>
+
+    <div id="sc-game" class="screen">
+        <div class="stats">
+            <span style="color:var(--c-color)">CPU: <span id="cpu-s">0</span>枚</span>
+            <span>山札B: <span id="deck-count">20</span></span>
+            <span style="color:var(--p-color)">PLAYER: <span id="player-s">0</span>枚</span>
+        </div>
+        <div class="board">
+            <div id="cpu-yaku" class="yaku"></div>
+            <div id="cpu-h" class="hand"></div>
+            <div id="comm" class="hand"></div>
+            <div id="player-h" class="hand"></div>
+            <div id="player-yaku" class="yaku"></div>
+        </div>
+        <div id="message"></div>
+        <div id="controls">
+            <button id="b-d1" onclick="draw(1)">1枚交換</button>
+            <button id="b-d2" onclick="draw(2)">2枚交換</button>
+            <button id="b-set" onclick="pSet()" class="primary">セット</button>
+            <button id="b-open" onclick="syncOpen()" class="primary" style="display:none">オープン！</button>
+            <button id="b-next" onclick="nextRound()" class="primary" style="display:none">次のラウンドへ</button>
+        </div>
+    </div>
+
+    <div id="sc-result" class="screen">
+        <div class="result-box">
+            <h2 style="margin:0;">FINAL RESULT</h2>
+            <div id="result-winner" class="result-winner"></div>
+            <div style="font-size: 1.5rem; margin-bottom: 30px;">
+                PLAYER: <span id="res-p"></span>枚 / CPU: <span id="res-c"></span>枚
+            </div>
+            <button class="primary" onclick="location.reload()">タイトルに戻る</button>
+        </div>
+    </div>
+
+<script>
+const SUITS = ['♠','♥','♦','♣'], VALS = ['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+const POW = {'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,'J':11,'Q':12,'K':13,'A':14};
+const S_POW = {'♠':4,'♥':3,'♦':2,'♣':1};
+
+let deckA=[], deckB=[], pHand=[], cHand=[], commCard=null;
+let pScore=0, cScore=0;
+let pStatus = "idle", cStatus = "idle"; // 'idle', 'set'
+
+function toGame() { 
+    document.getElementById('sc-title').classList.remove('active');
+    document.getElementById('sc-game').classList.add('active');
+    pScore=0; cScore=0; init(); nextRound();
+}
+function toggleRules(show) {
+    document.getElementById('sc-title').classList.toggle('active', !show);
+    document.getElementById('sc-rules').classList.toggle('active', show);
+}
+
+function init() {
+    let f=[]; SUITS.forEach(s=>VALS.forEach(v=>f.push({s,v})));
+    f.sort(()=>Math.random()-0.5);
+    deckB = f.splice(0,20); deckA = f;
+}
+
+function nextRound() {
+    if(deckB.length < 4){ showFinalResult(); return; }
+    pStatus = "idle"; cStatus = "idle";
+    pHand=[deckB.pop(), deckB.pop()]; cHand=[deckB.pop(), deckB.pop()]; commCard=deckA.pop();
+    document.getElementById('b-next').style.display='none';
+    document.getElementById('b-open').style.display='none';
+    document.querySelectorAll('.yaku').forEach(el => el.style.display='none');
+    btnState(true);
+    renderInitial(true);
+    msg("ドローするか、セットしてください");
+    
+    // プレイヤーの行動に関係なくCPUの思考を開始
+    startCpuAutonomousLogic();
+}
+
+function renderInitial(isDealing = false) {
+    const drawC = (c, isFlipped, extraClass="") => `
+        <div class="card-slot ${extraClass}">
+            <div class="card ${isFlipped ? 'flipped' : ''}">
+                <div class="card-face front ${c.s==='♥'||c.s==='♦'?'red':''}"><div>${c.v}</div><div>${c.s}</div></div>
+                <div class="card-face back"></div>
+            </div>
+        </div>`;
+    const ani = isDealing ? 'animate-deal' : '';
+    document.getElementById('cpu-h').innerHTML = cHand.map(c => drawC(c, true, ani)).join('');
+    document.getElementById('player-h').innerHTML = pHand.map(c => drawC(c, false, ani)).join('');
+    document.getElementById('comm').innerHTML = drawC(commCard, false, ani);
+    updateScore();
+}
+
+function updateScore() {
+    document.getElementById('player-s').innerText = pScore;
+    document.getElementById('cpu-s').innerText = cScore;
+    document.getElementById('deck-count').innerText = deckB.length;
+}
+
+function draw(n) {
+    if(n===1) {
+        msg("捨てるカードを選んでください");
+        document.querySelectorAll('#player-h .card-slot').forEach((el,i)=>{
+            el.style.boxShadow="0 0 15px yellow"; el.style.cursor="pointer";
+            el.onclick=()=>{ pHand[i]=deckA.pop(); cScore+=1; finishDraw(i); };
+        });
+    } else {
+        pHand=[deckA.pop(), deckA.pop()]; cScore+=2; finishDraw(-1);
+    }
+}
+function finishDraw(idx) {
+    renderInitial(false);
+    const slots = document.querySelectorAll('#player-h .card-slot');
+    if(idx === -1) slots.forEach(s => s.classList.add('animate-deal'));
+    else slots[idx].classList.add('animate-deal');
+    btnState(false); document.getElementById('b-set').disabled=false;
+    msg("ドロー完了。セットしてください");
+}
+
+function pSet() {
+    pStatus = "set";
+    btnState(false);
+    document.querySelectorAll('#player-h .card').forEach(c => c.classList.add('flipped'));
+    checkBothReady();
+}
+
+// CPUの自律ロジック
+function startCpuAutonomousLogic() {
+    const thinkingTime = 1500 + Math.random() * 2500;
+    setTimeout(() => {
+        const e = evalHand(cHand, commCard);
+        if(e.rank === 0) { 
+            const cpuDrawCount = Math.random() > 0.5 ? 2 : 1;
+            if(cpuDrawCount === 1) {
+                cHand[0] = deckA.pop(); pScore += 1;
+            } else {
+                cHand = [deckA.pop(), deckA.pop()]; pScore += 2;
+            }
+            updateScore();
+            renderCpuHandWithAnim(cpuDrawCount);
+            
+            // ドロー後、少し考えてからセット
+            setTimeout(() => {
+                cStatus = "set";
+                checkBothReady();
+            }, 1000 + Math.random()*1000);
+        } else {
+            cStatus = "set";
+            checkBothReady();
+        }
+    }, thinkingTime);
+}
+
+function renderCpuHandWithAnim(count) {
+    const cpuSlots = document.getElementById('cpu-h');
+    cpuSlots.innerHTML = cHand.map((c, i) => `
+        <div class="card-slot ${(count===-1 || (count===1 && i===0) || (count===2)) ? 'animate-deal' : ''}">
+            <div class="card flipped">
+                <div class="card-face front ${c.s==='♥'||c.s==='♦'?'red':''}"><div>${c.v}</div><div>${c.s}</div></div>
+                <div class="card-face back"></div>
+            </div>
+        </div>`).join('');
+}
+
+function checkBothReady() {
+    if(pStatus === "set" && cStatus === "set") {
+        msg("両者準備完了！");
+        document.getElementById('b-open').style.display='inline-block';
+    } else if (pStatus === "set") {
+        msg("CPUが考え中...");
+    } else if (cStatus === "set") {
+        // プレイヤーにCPUのセットを知らせる（必要なら）
+    }
+}
+
+function syncOpen() {
+    document.getElementById('b-open').style.display='none';
+    document.querySelectorAll('.board .card').forEach(c => c.classList.remove('flipped'));
+    const p = evalHand(pHand, commCard);
+    const c = evalHand(cHand, commCard);
+    setTimeout(() => {
+        const py=document.getElementById('player-yaku'), cy=document.getElementById('cpu-yaku');
+        py.innerText=p.name; cy.innerText=c.name;
+        py.style.display='block'; cy.style.display='block';
+        if(p.score > c.score) { pScore+=5; msg("あなたの勝利！"); }
+        else { cScore+=5; msg("CPUの勝利！"); }
+        updateScore();
+        document.getElementById('b-next').style.display='inline-block';
+    }, 600);
+}
+
+function evalHand(h, comm) {
+    const a=[...h, comm], vs=a.map(c=>POW[c.v]).sort((x,y)=>x-y), ss=a.map(c=>c.s);
+    const isF=new Set(ss).size===1, isS=(vs[2]-vs[1]===1 && vs[1]-vs[0]===1);
+    const hp = Math.max(...h.map(c=>POW[c.v]*10 + S_POW[c.s]));
+    let r=0, n="ハイカード";
+    if(isF && isS && vs[0]>=11) { r=6; n="ロイヤルフラッシュ"; }
+    else if(isF && isS) { r=5; n="ストレートフラッシュ"; }
+    else if(isF) { r=4; n="フラッシュ"; }
+    else if(isS) { r=3; n="ストレート"; }
+    else {
+        let ct={}; a.forEach(c=>ct[c.v]=(ct[c.v]||0)+1);
+        let m=Math.max(...Object.values(ct));
+        if(m===3){r=2; n="スリーカード";} else if(m===2){r=1; n="ワンペア";}
+    }
+    return {score: r*1000+hp, name:n, rank:r};
+}
+
+function showFinalResult() {
+    document.getElementById('sc-game').classList.remove('active');
+    document.getElementById('sc-result').classList.add('active');
+    document.getElementById('res-p').innerText = pScore;
+    document.getElementById('res-c').innerText = cScore;
+    const winMsg = pScore > cScore ? "YOU WIN!" : pScore < cScore ? "CPU WIN..." : "DRAW";
+    document.getElementById('result-winner').innerText = winMsg;
+}
+
+function btnState(s) {
+    ['b-d1', 'b-d2', 'b-set'].forEach(id => document.getElementById(id).disabled = !s);
+}
+function msg(m) { document.getElementById('message').innerText=m; }
+</script>
+</body>
+</html>
